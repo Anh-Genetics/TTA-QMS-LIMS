@@ -34335,70 +34335,85 @@ function jsonResponse(obj) {
   }
 
   function applyAuthenticatedSession(found, channelLabel) {
-    safeSetSession({
-      maNV: found.maNV,
-      name: found.name,
-      dept: found.dept,
-      scope: found.scope,
-      loginAt: new Date().toISOString()
-    });
-    idleSeconds = 15 * 60;
+    // 1. IMMEDIATELY unlock workspace & hide Zero-Trust Gate FIRST so no downstream UI error can ever trap the user on the login screen
+    try {
+      window.CURRENT_USER_ID = found.maNV;
+      window.CURRENT_USER_OBJ = found;
+      safeSetSession({
+        maNV: found.maNV,
+        name: found.name,
+        dept: found.dept,
+        scope: found.scope,
+        loginAt: new Date().toISOString()
+      });
+      idleSeconds = 15 * 60;
+    } catch (eSess) { console.warn("[Auth] safeSetSession warn:", eSess); }
 
-    // Sync hidden #currentUserSelect for full backwards compatibility with all RBAC/LIMS/Audit functions
-    const selTop = document.getElementById("currentUserSelect");
-    if (selTop) {
-      if (!Array.from(selTop.options).some(o => o.value === found.maNV)) {
-        const opt = document.createElement("option");
-        opt.value = found.maNV;
-        opt.textContent = `[${found.maNV}] ${found.name} — ${found.dept}`;
-        selTop.appendChild(opt);
+    try {
+      document.body.classList.remove("tta-auth-locked");
+      const gate = document.getElementById("zeroTrustLoginOverlay");
+      if (gate) {
+        gate.classList.remove("active");
+        gate.style.display = "none";
       }
-      selTop.value = found.maNV;
-    }
+    } catch (eGate) { console.warn("[Auth] gate unlock warn:", eGate); }
 
-    if (typeof handleUserSwitch === "function") handleUserSwitch();
+    // 2. Sync hidden #currentUserSelect & Security Center labels safely
+    try {
+      const selTop = document.getElementById("currentUserSelect");
+      if (selTop) {
+        if (!Array.from(selTop.options).some(o => o.value === found.maNV)) {
+          const opt = document.createElement("option");
+          opt.value = found.maNV;
+          opt.textContent = `[${found.maNV}] ${found.name} — ${found.dept}`;
+          selTop.appendChild(opt);
+        }
+        selTop.value = found.maNV;
+      }
+      const dbBtn = document.getElementById("btnOpenLiveMasterDb");
+      if (dbBtn) dbBtn.style.display = (found.scope === "SCOPE_ALL") ? "inline-flex" : "none";
 
-    const dbBtn = document.getElementById("btnOpenLiveMasterDb");
-    if (dbBtn) dbBtn.style.display = (found.scope === "SCOPE_ALL") ? "inline-flex" : "none";
+      const secMa = document.getElementById("secCurrentMaNV");
+      const secRole = document.getElementById("secCurrentRoleBadge");
+      const secScope = document.getElementById("secCurrentScope");
+      const lockBanner = document.getElementById("globalRoleLockBanner");
+      if (secMa) secMa.textContent = found.maNV;
+      if (found.scope === "SCOPE_ALL") {
+        if (secRole) secRole.textContent = "Quản trị Toàn Khoa";
+        if (secScope) secScope.textContent = "Toàn Khoa (5 BP)";
+        if (lockBanner) lockBanner.style.display = "none";
+      } else if (found.scope === "SCOPE_TRAINEE" || String(found.maNV || "").toUpperCase().startsWith("HV")) {
+        if (secRole) secRole.textContent = "Học viên CCHN (Giới hạn)";
+        if (secScope) secScope.textContent = "Chỉ xem / Nhập nháp";
+        if (lockBanner) lockBanner.style.display = "flex";
+      } else {
+        if (secRole) secRole.textContent = "Chuyên viên / KTV BP";
+        if (secScope) secScope.textContent = found.dept || "Bộ phận";
+        if (lockBanner) lockBanner.style.display = "none";
+      }
+    } catch (eDom) { console.warn("[Auth] DOM sync warn:", eDom); }
 
-    // Sync Security Center summary fields
-    const secMa = document.getElementById("secCurrentMaNV");
-    const secRole = document.getElementById("secCurrentRoleBadge");
-    const secScope = document.getElementById("secCurrentScope");
-    const lockBanner = document.getElementById("globalRoleLockBanner");
-    if (secMa) secMa.textContent = found.maNV;
-    if (found.scope === "SCOPE_ALL") {
-      if (secRole) secRole.textContent = "Admin Toàn quyền";
-      if (secScope) secScope.textContent = "Toàn Khoa (5 BP)";
-      if (lockBanner) lockBanner.style.display = "none";
-      if (typeof setGlobalDept === "function") setGlobalDept("ALL");
-    } else if (found.scope === "SCOPE_TRAINEE" || String(found.maNV).startsWith("HV")) {
-      if (secRole) secRole.textContent = "Học viên CCHN (Giới hạn)";
-      if (secScope) secScope.textContent = "Chỉ xem / Nhập nháp";
-      if (lockBanner) lockBanner.style.display = "flex";
-    } else {
-      if (secRole) secRole.textContent = "Chuyên viên / KTV BP";
-      if (secScope) secScope.textContent = found.dept || "Bộ phận";
-      if (lockBanner) lockBanner.style.display = "none";
-      if (typeof setGlobalDept === "function" && found.dept) setGlobalDept(found.dept);
-    }
+    try { renderAuthenticatedHeaderProfile(found); } catch (eProf) { console.warn("[Auth] header profile warn:", eProf); }
+    try { if (typeof handleUserSwitch === "function") handleUserSwitch(); } catch (eSw) { console.warn("[Auth] handleUserSwitch warn:", eSw); }
+    try {
+      if (found.scope === "SCOPE_ALL") {
+        if (typeof setGlobalDept === "function") setGlobalDept("ALL");
+      } else if (found.dept && typeof setGlobalDept === "function") {
+        setGlobalDept(found.dept);
+      }
+    } catch (eDept) { console.warn("[Auth] setGlobalDept warn:", eDept); }
 
-    renderAuthenticatedHeaderProfile(found);
+    try {
+      if (typeof addSecurityAuditEntry === "function" && channelLabel) {
+        addSecurityAuditEntry(`${found.maNV} (${found.name})`, channelLabel, `Xác thực 2FA thành công (${found.scope})`);
+      }
+    } catch (eAud) { console.warn("[Auth] audit warn:", eAud); }
 
-    // Unlock workspace & hide Zero-Trust Gate
-    document.body.classList.remove("tta-auth-locked");
-    const gate = document.getElementById("zeroTrustLoginOverlay");
-    if (gate) {
-      gate.classList.remove("active");
-      gate.style.display = "none";
-    }
-
-    if (typeof addSecurityAuditEntry === "function" && channelLabel) {
-      addSecurityAuditEntry(`${found.maNV} (${found.name})`, channelLabel, `Xác thực 2FA thành công (${found.scope})`);
-    }
-    // Immediately hydrate all 22 MasterDB tables & 7 catalogs after authentication succeeds
+    // 3. Immediately hydrate all 22 MasterDB tables & 7 catalogs from Google Sheets Cloud
     if (typeof fetchMasterDbFromCloud === "function") {
-      setTimeout(() => { fetchMasterDbFromCloud(true); }, 150);
+      setTimeout(() => {
+        try { fetchMasterDbFromCloud(true); } catch (eHyd) { console.warn("[Auth] hydrate warn:", eHyd); }
+      }, 100);
     }
   }
 
@@ -34435,8 +34450,8 @@ function jsonResponse(obj) {
 
     if (Array.isArray(res.usersSafeList)) {
       ALLOWED_USERS_DB = res.usersSafeList;
-      renderAllowedUsersTable();
-      syncRoleSwitcherWithAllowedUsers();
+      try { if (typeof renderAllowedUsersTable === "function") renderAllowedUsersTable(); } catch (eU1) { console.warn(eU1); }
+      try { if (typeof syncRoleSwitcherWithAllowedUsers === "function") syncRoleSwitcherWithAllowedUsers(); } catch (eU2) { console.warn(eU2); }
     }
     const ztPass = document.getElementById("ztPassInput"); if (ztPass) ztPass.value = "";
     const ztPin = document.getElementById("ztPinInput"); if (ztPin) ztPin.value = "";
@@ -34471,8 +34486,8 @@ function jsonResponse(obj) {
 
     if (Array.isArray(res.usersSafeList)) {
       ALLOWED_USERS_DB = res.usersSafeList;
-      renderAllowedUsersTable();
-      syncRoleSwitcherWithAllowedUsers();
+      try { if (typeof renderAllowedUsersTable === "function") renderAllowedUsersTable(); } catch (eU1) { console.warn(eU1); }
+      try { if (typeof syncRoleSwitcherWithAllowedUsers === "function") syncRoleSwitcherWithAllowedUsers(); } catch (eU2) { console.warn(eU2); }
     }
     const pEl = document.getElementById("loginPasswordInput"); if (pEl) pEl.value = "";
     const pinEl = document.getElementById("loginPinInput"); if (pinEl) pinEl.value = "";
